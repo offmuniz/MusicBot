@@ -35,39 +35,23 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 
-def _add_logger_level(levelname: str, level: int, *, func_name: str = "") -> None:
-    """
-    Add a logging function and level to the musicbot logger.
+def _add_logger_level(level_name, level_num, func_name=None):
+    if not func_name:
+        func_name = level_name.lower()
 
-    :param: levelname:
-        The reference name of the level, e.g. DEBUG, WARNING, etc
-    :param: level:
-        Numeric logging level
-    :param: func_name:
-        The name of the logger function to log to a level, e.g. "info" for log.info(...)
-    """
-    _func_prototype = (
-        "def {logger_func_name}(self, message, *args, **kwargs):\n"
-        "    if self.isEnabledFor({levelname}):\n"
-        "        if os.name == 'nt':\n"
-        "            kwargs.setdefault('stacklevel', 1)\n"
-        "        self._log({levelname}, message, args, **kwargs)"
-    )
+    if hasattr(logging, level_name):
+        return
 
-    func_name = func_name or levelname.lower()
+    logging.addLevelName(level_num, level_name)
+    setattr(logging, level_name, level_num)
 
-    setattr(logging, levelname, level)
-    logging.addLevelName(level, levelname)
+    def log_for_level(self, message, *args, **kws):
+        if self.isEnabledFor(level_num):
+            self._log(level_num, message, args, **kws)
 
-    # TODO: this is cool and all, but there is likely a better way to do this.
-    # we should probably be extending logging.getLoggerClass() instead
-    exec(  # pylint: disable=exec-used
-        _func_prototype.format(logger_func_name=func_name, levelname=levelname),
-        logging.__dict__,
-        locals(),
-    )
-    setattr(logging.Logger, func_name, eval(func_name))  # pylint: disable=eval-used
-
+    log_for_level.__name__ = func_name
+    setattr(logging.Logger, func_name, log_for_level)
+    setattr(logging, func_name, getattr(logging.root, func_name))
 
 def setup_loggers() -> None:
     """set up all logging handlers for musicbot and discord.py"""

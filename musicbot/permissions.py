@@ -43,13 +43,13 @@ class PermissionsDefaults:
     max_search_items: int = 10
 
     allow_playlists: bool = True
-    insta_skip: bool = False
+    insta_skip: bool = True
     skip_looped: bool = False
-    remove: bool = False
+    remove: bool = True
     skip_when_absent: bool = True
     bypass_karaoke_mode: bool = False
 
-    summon_no_voice: bool = False
+    summon_no_voice: bool = True
 
     # allow at least the extractors that the bot normally needs.
     # an empty set here allows all.

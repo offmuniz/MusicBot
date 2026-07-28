@@ -349,7 +349,10 @@ class Spotify:
     OAUTH_TOKEN_URL = "https://accounts.spotify.com/api/token"
     API_BASE = "https://api.spotify.com/v1/"
     # URL_REGEX allows missing protocol scheme intentionally.
-    URL_REGEX = re.compile(r"(?:https?://)?open\.spotify\.com/", re.I)
+    # The intl-xx/ path segment is optional, it only appears on localized share links.
+    URL_REGEX = re.compile(
+        r"(?:https?://)?open\.spotify\.com/(?:intl-[a-z]{2,3}/)?", re.I
+    )
 
     def __init__(
         self,
@@ -556,7 +559,17 @@ class Spotify:
 
     async def get_playlist(self, list_id: str) -> Dict[str, Any]:
         """Get a playlist's info from its Spotify ID"""
-        return await self.make_api_req(f"playlists/{list_id}")
+        data = await self.make_api_req(f"playlists/{list_id}")
+        # Since the March 2026 Web API migration, Spotify omits the tracks key
+        # for app-only (client credentials) tokens. Playlist items now require a
+        # user access token, and only for playlists that user owns or collabs on.
+        if "tracks" not in data:
+            raise SpotifyError(
+                "Spotify no longer allows apps to read playlist contents using "
+                "app-only credentials. Track and album links still work, but "
+                "playlist links cannot be loaded."
+            )
+        return data
 
     async def make_api_req(self, endpoint: str) -> Dict[str, Any]:
         """Proxy method for making a Spotify request using the correct Auth headers"""
