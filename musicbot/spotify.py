@@ -1,6 +1,7 @@
 import asyncio
 import asyncio.exceptions
 import base64
+import json
 import logging
 import re
 import time
@@ -348,6 +349,12 @@ class Spotify:
     WEB_TOKEN_URL = "https://open.spotify.com/get_access_token?reason=transport&productType=web_player"
     OAUTH_TOKEN_URL = "https://accounts.spotify.com/api/token"
     API_BASE = "https://api.spotify.com/v1/"
+    # Public "embed player" page. It needs no credentials and lists the tracks
+    # of playlists and albums, which the Web API no longer allows for apps.
+    EMBED_BASE = "https://open.spotify.com/embed/"
+    EMBED_DATA_REGEX = re.compile(
+        r'<script id="__NEXT_DATA__" type="application/json">(.*?)</script>', re.S
+    )
     # URL_REGEX allows missing protocol scheme intentionally.
     # The intl-xx/ path segment is optional, it only appears on localized share links.
     URL_REGEX = re.compile(
@@ -439,10 +446,29 @@ class Spotify:
         :param: spotify_url:  a URL assumed to be a spotify URL.
         :param: process:  Enable subsequent API calls to fetch all data about the object.
         """
-        data: SpotifyObject
         parts = Spotify.url_to_parts(spotify_url)
         obj_type = parts[1]
         spotify_id = parts[-1]
+
+        try:
+            data = await self._get_api_ytdl_data(
+                obj_type, spotify_id, spotify_url, process
+            )
+        except (SpotifyError, ValueError, KeyError) as e:
+            log.info("Spotify API unavailable, using the public embed page: %s", e)
+            obj = await self.get_embed_object(obj_type, spotify_id)
+            obj.origin_url = spotify_url
+            data = obj.to_ytdl_dict()
+
+        return data
+
+    async def _get_api_ytdl_data(
+        self, obj_type: str, spotify_id: str, spotify_url: str, process: bool
+    ) -> Dict[str, Any]:
+        """Fetch ytdl-style data for a spotify object using the Web API."""
+        if self.guest_mode:
+            raise SpotifyError("No Spotify credentials configured.")
+        data: SpotifyObject
         if obj_type == "track":
             data = await self.get_track_object(spotify_id)
             data.origin_url = spotify_url
@@ -467,6 +493,102 @@ class Spotify:
             return data.to_ytdl_dict()
 
         return {}
+
+    async def get_embed_object(self, obj_type: str, spotify_id: str) -> Any:
+        """
+        Read a track, album, or playlist from the public embed page and return
+        the matching Spotify object. Spotify only lists the first 100 tracks.
+        """
+        url = f"{self.EMBED_BASE}{obj_type}/{spotify_id}"
+        not_found = SpotifyError(
+            "Could not read this Spotify link. Check that it is public and correct."
+        )
+        try:
+            async with self.aiosession.get(url) as r:
+                if r.status != 200:
+                    raise not_found
+                html = await r.text()
+        except aiohttp.ClientError as e:
+            raise SpotifyError(f"Could not reach Spotify: {e}") from e
+
+        match = self.EMBED_DATA_REGEX.search(html)
+        if not match:
+            raise not_found
+        try:
+            entity = json.loads(match.group(1))
+            entity = entity["props"]["pageProps"]["state"]["data"]["entity"]
+
+            images = entity.get("visualIdentity", {}).get("image", [])
+            images = sorted(
+                images, key=lambda i: i.get("maxWidth") or 0, reverse=True
+            )
+
+            if obj_type == "track":
+                artists = [a["name"] for a in entity.get("artists", [])]
+                return SpotifyTrack(
+                    self._embed_track(
+                        spotify_id,
+                        entity["name"],
+                        artists,
+                        entity.get("duration", 0),
+                        images,
+                    )
+                )
+
+            tracks = [
+                self._embed_track(
+                    t["uri"].split(":")[-1],
+                    t["title"],
+                    # artists come as a single "A,\xa0B" string.
+                    t.get("subtitle", "").split(",\xa0"),
+                    t.get("duration", 0),
+                    images,
+                )
+                for t in entity["trackList"]
+                if t.get("uri", "").startswith("spotify:track:")
+            ]
+            if not tracks:
+                raise not_found
+
+            data = {
+                "type": obj_type,
+                "id": spotify_id,
+                "name": entity.get("name", ""),
+                "uri": f"spotify:{obj_type}:{spotify_id}",
+                "images": images,
+                "external_urls": {
+                    "spotify": f"https://open.spotify.com/{obj_type}/{spotify_id}"
+                },
+                "tracks": {"total": len(tracks), "items": tracks},
+            }
+            if obj_type == "album":
+                return SpotifyAlbum(data)
+            data["tracks"]["items"] = [{"track": t} for t in tracks]
+            return SpotifyPlaylist(data)
+        except (KeyError, TypeError, AttributeError, json.JSONDecodeError) as e:
+            raise not_found from e
+
+    @staticmethod
+    def _embed_track(
+        track_id: str,
+        name: str,
+        artists: List[str],
+        duration_ms: int,
+        images: List[Dict[str, Any]],
+    ) -> Dict[str, Any]:
+        """Shape embed page track info like a Web API track object."""
+        return {
+            "type": "track",
+            "id": track_id,
+            "name": name,
+            "uri": f"spotify:track:{track_id}",
+            "artists": [{"name": a} for a in artists],
+            "duration_ms": duration_ms,
+            "album": {"images": images},
+            "external_urls": {
+                "spotify": f"https://open.spotify.com/track/{track_id}"
+            },
+        }
 
     async def get_track_object(self, track_id: str) -> SpotifyTrack:
         """Lookup a spotify track by its ID and return a SpotifyTrack object"""

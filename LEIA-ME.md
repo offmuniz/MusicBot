@@ -8,6 +8,16 @@ Ela está pronta para rodar.
 
 ---
 
+## Atualização (18/12/2026): playlists do Spotify voltaram
+
+Quando a API do Spotify recusa (playlist ou credenciais inválidas), o bot lê os
+títulos e artistas pela página pública de incorporação (`open.spotify.com/embed/`),
+sem Client ID, e busca cada música no YouTube. Limites: só playlists públicas,
+no máximo as primeiras 100 faixas, e pode parar de funcionar se o Spotify mudar
+essa página. O que está abaixo sobre playlists descreve o comportamento antigo.
+
+---
+
 ## Resumo rápido
 
 | Tipo de link do Spotify | Antes | Agora |

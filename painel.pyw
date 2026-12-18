@@ -199,8 +199,6 @@ def vigiar():
             log = ler_log()
             if "MusicBot:  " in log:
                 aviso = "✨ Status: Conectada ao Discord! ✨"
-                if "Could not start Spotify client" in log:
-                    aviso = "✨ Conectada, mas sem Spotify ✨"
                 mostrar(
                     "🎵  CHARLOTTE ESTÁ ONLINE  🟢\n\n(Clique para desconectar)",
                     COR_ONLINE,
