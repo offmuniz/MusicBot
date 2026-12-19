@@ -9,6 +9,8 @@ import tkinter as tk
 from ctypes import wintypes
 from tkinter import messagebox
 
+from PIL import Image, ImageDraw, ImageFilter, ImageTk
+
 # 1. Trava o diretório na pasta exata onde o painel.pyw e o run.py estão
 PASTA_ATUAL = os.path.dirname(os.path.abspath(__file__))
 os.chdir(PASTA_ATUAL)
@@ -28,14 +30,23 @@ ATALHO_INICIO = os.path.join(
 MAX_QUEDAS = 3  # em 10 minutos
 
 # --- PALETA DE CORES (Inspirada no memorial da Charlotte: Lo-Fi Céu & Estrelas) ---
-COR_FUNDO = "#221A32"  # Roxo profundo (Céu noturno)
-COR_CARD = "#312647"  # Roxo lavanda escuro (Nuvens)
-COR_TEXTO = "#F4EEFF"  # Lavanda claro
-COR_SUBTEXTO = "#B8A7D3"  # Roxo acinzentado suave
-COR_DOURADO = "#F3C650"  # Dourado da pingente/coleira e estrelas
-COR_ROSA = "#FF8DB3"  # Rosa pastel arco-íris
-COR_OFFLINE = "#FF5E7E"  # Vermelho/Rosa coral suave
-COR_ONLINE = "#26DE81"  # Verde menta brilhante
+COR_FUNDO = "#1C1530"
+COR_CARD = "#2B2147"
+COR_BORDA = "#43356B"
+COR_TEXTO = "#F6F1FF"
+COR_SUBTEXTO = "#A99BC8"
+COR_DOURADO = "#F5C85C"
+COR_ROSA = "#FF8DB3"
+COR_ONLINE = "#3BE38F"
+IMAGEM = os.path.join(PASTA_ATUAL, "assets", "charlotte.png")
+
+# estado: (cor, texto principal, dica abaixo do botão)
+ESTADOS = {
+    "offline": (COR_ROSA, "Dormindo", "Clique para acordar a Charlotte"),
+    "ligando": (COR_DOURADO, "Acordando...", "Clique para cancelar"),
+    "online": (COR_ONLINE, "Online", "Clique para desconectar"),
+}
+estado_atual = None
 
 
 class _Contagem(ctypes.Structure):
@@ -83,20 +94,20 @@ def ler_log():
         return ""
 
 
-def mostrar(botao, cor, cor_texto, status, cor_status):
-    btn_status.config(text=botao, bg=cor, fg=cor_texto, activebackground=cor)
-    lbl_status.config(text=status, fg=cor_status)
-    frame_status.config(highlightbackground=cor if cor != COR_OFFLINE else COR_DOURADO)
+def mostrar(estado, status):
+    global estado_atual
+    cor, titulo, dica = ESTADOS[estado]
+    if estado != estado_atual:
+        estado_atual = estado
+        tela.itemconfig(item_botao, image=botoes[estado])
+        tela.itemconfig(item_ponto, fill=cor)
+        tela.itemconfig(item_estado, text=titulo, fill=cor)
+        tela.itemconfig(item_dica, text=dica)
+    tela.itemconfig(item_status, text=status)
 
 
-def mostrar_offline(status="☁️ Status: Desconectada da chamada", cor=COR_SUBTEXTO):
-    mostrar(
-        "💤  BOT OFFLINE  🔴\n\n(Clique para acordar a Charlotte)",
-        COR_OFFLINE,
-        "white",
-        status,
-        cor,
-    )
+def mostrar_offline(status="Desconectada da chamada"):
+    mostrar("offline", status)
 
 
 def ligar():
@@ -128,13 +139,7 @@ def ligar():
         messagebox.showerror("Erro ao Iniciar", f"Ocorreu um erro técnico:\n{e}")
         return
 
-    mostrar(
-        "⏳  ACORDANDO...\n\n(Clique para cancelar)",
-        COR_DOURADO,
-        COR_FUNDO,
-        "☁️ Status: Conectando ao Discord...",
-        COR_DOURADO,
-    )
+    mostrar("ligando", "Conectando ao Discord...")
 
 
 def encerrar_processos():
@@ -171,23 +176,17 @@ def tratar_parada():
     encerrar_processos()
 
     if codigo == 0:
-        mostrar_offline("☁️ O bot encerrou. Veja o log.", COR_DOURADO)
+        mostrar_offline("O bot encerrou. Veja o log.")
         return
 
     agora = time.time()
     quedas[:] = [t for t in quedas if agora - t < 600] + [agora]
     if len(quedas) > MAX_QUEDAS:
-        mostrar_offline("⚠️ Caiu várias vezes. Veja o log.", COR_OFFLINE)
+        mostrar_offline("Caiu várias vezes. Veja o log.")
         return
 
     religar_agendado = janela.after(10000, ligar)
-    mostrar(
-        "🔁  RELIGANDO...\n\n(Clique para cancelar)",
-        COR_DOURADO,
-        COR_FUNDO,
-        "⚠️ O bot caiu. Religando em 10 segundos...",
-        COR_DOURADO,
-    )
+    mostrar("ligando", "O bot caiu. Religando em 10 segundos...")
 
 
 def vigiar():
@@ -196,16 +195,8 @@ def vigiar():
         if not bot_rodando():
             tratar_parada()
         else:
-            log = ler_log()
-            if "MusicBot:  " in log:
-                aviso = "✨ Status: Conectada ao Discord! ✨"
-                mostrar(
-                    "🎵  CHARLOTTE ESTÁ ONLINE  🟢\n\n(Clique para desconectar)",
-                    COR_ONLINE,
-                    "#102E1D",
-                    aviso,
-                    COR_ONLINE,
-                )
+            if "MusicBot:  " in ler_log():
+                mostrar("online", "Conectada ao Discord e pronta para tocar")
     janela.after(2000, vigiar)
 
 
@@ -249,104 +240,196 @@ except OSError:
 
 
 # --- DESENHANDO A INTERFACE ---
+try:
+    ctypes.windll.shcore.SetProcessDpiAwareness(1)  # textos nítidos
+except (AttributeError, OSError):
+    pass
+
+LARGURA, ALTURA, BANNER = 420, 640, 234
+SUAVE = 4  # desenha maior e reduz, para as bordas ficarem lisas
+
 janela = tk.Tk()
-janela.title("Charlotte Music Bot • Memorial")
-janela.geometry("380x430")
+janela.title("Charlotte Music")
 janela.resizable(False, False)
 janela.configure(bg=COR_FUNDO)
-
-# Título Principal (Com estrelas e fones)
-lbl_titulo = tk.Label(
-    janela,
-    text="✨ 🎧 CHARLOTTE MUSIC 🐾 ✨",
-    font=("Segoe UI", 15, "bold"),
-    bg=COR_FUNDO,
-    fg=COR_DOURADO,
+escala = min(
+    janela.winfo_fpixels("1i") / 96, (janela.winfo_screenheight() - 100) / ALTURA
 )
-lbl_titulo.pack(pady=(20, 2))
 
-# Subtítulo Memorial
-lbl_sub = tk.Label(
-    janela,
-    text="🌈  Em memória eterna de Charlotte  ☁️",
-    font=("Segoe UI", 10, "bold"),
-    bg=COR_FUNDO,
-    fg=COR_ROSA,
+
+def px(v):
+    return round(v * escala)
+
+
+def fonte(tamanho, peso="normal"):
+    return ("Segoe UI", -px(tamanho), peso)
+
+
+def desenhar(largura, altura, pintar):
+    img = Image.new("RGBA", (px(largura) * SUAVE, px(altura) * SUAVE), (0, 0, 0, 0))
+    pintar(ImageDraw.Draw(img), escala * SUAVE, img)
+    return ImageTk.PhotoImage(img.resize((px(largura), px(altura)), Image.LANCZOS))
+
+
+def retangulo(largura, altura, raio, cor, borda):
+    def pintar(d, k, img):
+        d.rounded_rectangle(
+            (0, 0, img.width - 1, img.height - 1),
+            raio * k,
+            fill=cor,
+            outline=borda,
+            width=round(1.5 * k),
+        )
+
+    return desenhar(largura, altura, pintar)
+
+
+def botao_redondo(cor):
+    def pintar(d, k, img):
+        c = img.width / 2
+
+        def circulo(draw, r, **opcoes):
+            draw.ellipse((c - r * k, c - r * k, c + r * k, c + r * k), **opcoes)
+
+        brilho = Image.new("RGBA", img.size, (0, 0, 0, 0))
+        circulo(ImageDraw.Draw(brilho), 58, fill=cor + "80")
+        img.alpha_composite(brilho.filter(ImageFilter.GaussianBlur(14 * k)))
+        d = ImageDraw.Draw(img)
+        circulo(d, 56, fill=COR_CARD, outline=cor, width=round(4 * k))
+        circulo(d, 44, fill=cor)
+        # símbolo de ligar/desligar
+        r, traco = 17 * k, round(5 * k)
+        d.arc((c - r, c - r, c + r, c + r), -55, 235, fill=COR_FUNDO, width=traco)
+        d.rounded_rectangle(
+            (c - traco / 2, c - r - 4 * k, c + traco / 2, c - 2 * k),
+            traco / 2,
+            fill=COR_FUNDO,
+        )
+
+    return desenhar(170, 170, pintar)
+
+
+def banner():
+    """Arte da Charlotte no topo; sem o arquivo, um céu com lua e estrelas."""
+    w, h = px(LARGURA), px(BANNER)
+    if os.path.exists(IMAGEM):
+        arte = Image.open(IMAGEM).convert("RGBA")
+        fator = max(w / arte.width, h / arte.height)
+        arte = arte.resize(
+            (round(arte.width * fator), round(arte.height * fator)), Image.LANCZOS
+        )
+        x = (arte.width - w) // 2
+        arte = arte.crop((x, 0, x + w, h))
+    else:
+        arte = Image.new("RGBA", (w, h), "#3A2C63")
+        d = ImageDraw.Draw(arte)
+        for i in range(60):
+            x, y = (i * 97) % w, (i * 53) % h
+            d.ellipse((x, y, x + px(2), y + px(2)), fill=COR_TEXTO)
+        d.ellipse((px(180), px(60), px(250), px(130)), fill=COR_DOURADO)
+        d.ellipse((px(200), px(50), px(270), px(120)), fill="#3A2C63")
+    # esmaece a parte de baixo até a cor do fundo
+    inicio = int(h * 0.68)
+    mascara = Image.new("L", (1, h), 0)
+    for y in range(inicio, h):
+        mascara.putpixel((0, y), round(255 * (y - inicio) / (h - 1 - inicio)))
+    arte.paste(Image.new("RGBA", (w, h), COR_FUNDO), (0, 0), mascara.resize((w, h)))
+    return ImageTk.PhotoImage(arte)
+
+
+tela = tk.Canvas(
+    janela, width=px(LARGURA), height=px(ALTURA), bg=COR_FUNDO, highlightthickness=0
 )
-lbl_sub.pack(pady=(0, 15))
+tela.pack()
 
-# Card Central de Status (Efeito de profundidade e borda dourada)
-frame_status = tk.Frame(
-    janela,
-    bg=COR_CARD,
-    bd=0,
-    highlightthickness=2,
-    highlightbackground=COR_DOURADO,
-    padx=15,
-    pady=15,
-)
-frame_status.pack(padx=25, fill="both", expand=True)
 
-# Texto de Status dentro do Card
-lbl_status = tk.Label(
-    frame_status,
-    text="☁️ Status: Desconectada da chamada",
-    font=("Segoe UI", 10, "italic"),
-    bg=COR_CARD,
-    fg=COR_SUBTEXTO,
-)
-lbl_status.pack(pady=(5, 10))
+def imagem(x, y, img, **opcoes):
+    return tela.create_image(px(x), px(y), image=img, **opcoes)
 
-# Botão de Ação dentro do Card
-btn_status = tk.Button(
-    frame_status,
-    text="💤  BOT OFFLINE  🔴\n\n(Clique para acordar a Charlotte)",
-    font=("Segoe UI", 11, "bold"),
-    bg=COR_OFFLINE,
-    fg="white",
-    activebackground="#E04060",
-    activeforeground="white",
-    cursor="hand2",
-    relief="flat",
-    bd=0,
-    command=alternar_bot,
-)
-btn_status.pack(fill="both", expand=True, pady=5)
 
-# Rodapé delicado
-lbl_rodape = tk.Label(
-    janela,
-    text="⭐ Sempre presente nas melhores calls ⭐",
-    font=("Segoe UI", 8),
-    bg=COR_FUNDO,
-    fg=COR_SUBTEXTO,
-)
-lbl_rodape.pack(pady=(10, 4))
+def texto(x, y, conteudo, tamanho, cor, peso="normal", **opcoes):
+    return tela.create_text(
+        px(x), px(y), text=conteudo, fill=cor, font=fonte(tamanho, peso), **opcoes
+    )
 
-# Opções
+
+img_banner = banner()
+imagem(0, 0, img_banner, anchor="nw")
+texto(210, 252, "Charlotte Music", 26, COR_TEXTO, "bold")
+texto(210, 278, "sempre presente nas melhores calls", 13, COR_SUBTEXTO, "italic")
+
+# Cartão de status
+img_status = retangulo(372, 62, 18, COR_CARD, COR_BORDA)
+imagem(210, 328, img_status)
+item_ponto = tela.create_oval(px(44), px(311), px(54), px(321), width=0)
+item_estado = texto(64, 316, "", 16, COR_TEXTO, "bold", anchor="w")
+item_status = texto(44, 341, "", 12, COR_SUBTEXTO, anchor="w")
+barras = [
+    tela.create_rectangle(0, 0, 0, 0, fill=COR_ONLINE, width=0, state="hidden")
+    for _ in range(5)
+]
+
+# Botão principal
+botoes = {nome: botao_redondo(dados[0]) for nome, dados in ESTADOS.items()}
+item_botao = imagem(210, 448, botoes["offline"], tags="botao")
+item_dica = texto(210, 530, "", 13, COR_SUBTEXTO)
+
+# Cartão de opções
+img_opcoes = retangulo(372, 58, 18, COR_CARD, COR_BORDA)
+imagem(210, 586, img_opcoes)
+texto(44, 586, "Ligar com o Windows", 13, COR_TEXTO, anchor="w")
+
+
+def chave(ligada):
+    def pintar(d, k, img):
+        d.rounded_rectangle(
+            (0, 0, img.width - 1, img.height - 1),
+            img.height / 2,
+            fill=COR_ONLINE if ligada else COR_BORDA,
+        )
+        x = 24 * k if ligada else 2 * k
+        d.ellipse((x, 2 * k, x + 20 * k, 22 * k), fill=COR_TEXTO)
+
+    return desenhar(46, 24, pintar)
+
+
+chaves = {True: chave(True), False: chave(False)}
 abrir_com_windows = tk.BooleanVar(value=os.path.exists(ATALHO_INICIO))
-tk.Checkbutton(
-    janela,
-    text="Ligar junto com o Windows",
-    variable=abrir_com_windows,
-    command=mudar_inicio,
-    font=("Segoe UI", 9),
-    bg=COR_FUNDO,
-    fg=COR_TEXTO,
-    selectcolor=COR_CARD,
-    activebackground=COR_FUNDO,
-    activeforeground=COR_TEXTO,
-).pack()
-tk.Button(
-    janela,
-    text="Ver log",
-    command=abrir_log,
-    font=("Segoe UI", 9),
-    bg=COR_CARD,
-    fg=COR_TEXTO,
-    relief="flat",
-    cursor="hand2",
-).pack(pady=(2, 8))
+item_chave = imagem(216, 586, chaves[abrir_com_windows.get()], tags="chave")
+
+
+def alternar_chave(_evento=None):
+    abrir_com_windows.set(not abrir_com_windows.get())
+    mudar_inicio()
+    tela.itemconfig(item_chave, image=chaves[abrir_com_windows.get()])
+
+
+img_log = retangulo(96, 34, 17, COR_BORDA, COR_BORDA)
+imagem(336, 586, img_log, tags="log")
+texto(336, 586, "Ver log", 13, COR_TEXTO, "bold", tags="log")
+
+for etiqueta, acao in (
+    ("botao", lambda _e: alternar_bot()),
+    ("chave", alternar_chave),
+    ("log", lambda _e: abrir_log()),
+):
+    tela.tag_bind(etiqueta, "<Button-1>", acao)
+    tela.tag_bind(etiqueta, "<Enter>", lambda _e: tela.config(cursor="hand2"))
+    tela.tag_bind(etiqueta, "<Leave>", lambda _e: tela.config(cursor=""))
+
+
+def animar(passo=0):
+    """Barrinhas de equalizador enquanto ela está online."""
+    for i, barra in enumerate(barras):
+        altura = 8 + abs(((passo + i * 3) % 12) - 6) * 3.5
+        x = 340 + i * 9
+        tela.coords(barra, px(x), px(328 - altura / 2), px(x + 5), px(328 + altura / 2))
+        tela.itemconfig(barra, state="normal" if estado_atual == "online" else "hidden")
+    janela.after(110, animar, passo + 1)
+
+
+mostrar_offline()
+animar()
 
 # Configura o fechamento seguro
 janela.protocol("WM_DELETE_WINDOW", ao_fechar)
