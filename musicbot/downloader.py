@@ -404,6 +404,32 @@ class Downloader:
         """
         return YtdlpResponseDict(data)
 
+    async def _extract_retrying_403(
+        self, song_subject: str, *args: Any, **kwargs: Any
+    ) -> Any:
+        """
+        Call yt-dlp, trying again when YouTube answers "403 Forbidden".
+        The refusal is usually temporary, and a new attempt gets a new media URL.
+        """
+        attempts = 4
+        for attempt in range(1, attempts + 1):
+            try:
+                return await self.bot.loop.run_in_executor(
+                    self.thread_pool,
+                    functools.partial(
+                        self.unsafe_ytdl.extract_info, song_subject, *args, **kwargs
+                    ),
+                )
+            except DownloadError as e:
+                if "HTTP Error 403" not in str(e) or attempt == attempts:
+                    raise
+                log.warning(
+                    "YouTube refused the download (403), trying again (%s of %s).",
+                    attempt + 1,
+                    attempts,
+                )
+                await asyncio.sleep(attempt)
+
     async def _filtered_extract_info(
         self, song_subject: str, *args: Any, **kwargs: Any
     ) -> Dict[str, Any]:
@@ -474,12 +500,7 @@ class Downloader:
 
         # Actually call YoutubeDL extract_info.
         try:
-            data = await self.bot.loop.run_in_executor(
-                self.thread_pool,
-                functools.partial(
-                    self.unsafe_ytdl.extract_info, song_subject, *args, **kwargs
-                ),
-            )
+            data = await self._extract_retrying_403(song_subject, *args, **kwargs)
         except DownloadError as e:
             if not as_stream_url:
                 raise ExtractionError(str(e)) from e
